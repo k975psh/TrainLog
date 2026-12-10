@@ -444,6 +444,22 @@
       background: rgba(59, 130, 246, 0.18);
     }
 
+    .day-pill.rest-pill {
+      grid-column: 1 / -1;
+      flex-direction: row;
+      gap: 6px;
+      padding: 8px 12px;
+      border-color: rgba(16, 185, 129, 0.35);
+      color: #A7F3D0;
+      background: rgba(16, 185, 129, 0.08);
+    }
+
+    .day-pill.rest-pill.active {
+      color: #ECFDF5;
+      border-color: var(--rest);
+      background: rgba(16, 185, 129, 0.24);
+    }
+
     /* Step 1: Exercise Checklist */
     .part-group {
       margin-bottom: 16px;
@@ -1739,7 +1755,8 @@
             vibrateEnabled: true
           },
           ui: {
-            forceStrengthDate: null
+            forceStrengthDate: null,
+            forceRestDate: null
           }
         };
       }
@@ -1810,7 +1827,8 @@
               vibrateEnabled: parsed.settings && typeof parsed.settings.vibrateEnabled === 'boolean' ? parsed.settings.vibrateEnabled : true
             },
             ui: {
-              forceStrengthDate: parsed.ui && typeof parsed.ui.forceStrengthDate === 'string' ? parsed.ui.forceStrengthDate : null
+              forceStrengthDate: parsed.ui && typeof parsed.ui.forceStrengthDate === 'string' ? parsed.ui.forceStrengthDate : null,
+              forceRestDate: parsed.ui && typeof parsed.ui.forceRestDate === 'string' ? parsed.ui.forceRestDate : null
             }
           };
 
@@ -2621,6 +2639,7 @@
                 state.logs.push(finishedLog);
                 state.activeSession = null;
                 state.ui.forceStrengthDate = null;
+                state.ui.forceRestDate = null;
                 manualDayId = null;
                 todayStep = 'mode';
                 todayStepDayId = null;
@@ -2659,10 +2678,18 @@
         return getSuggestedDayId();
       }
 
-      function handleReturnToRestDay() {
-        const doReturn = function () {
+      function isTodayRestMode(todayStr, isRestDay) {
+        if (state.ui.forceRestDate === todayStr) return true;
+        if (state.ui.forceStrengthDate === todayStr) return false;
+        return isRestDay;
+      }
+
+      function handleSwitchToRestDay(todayStr) {
+        const targetDate = todayStr || getLocalDateStr();
+        const doSwitch = function () {
           state.activeSession = null;
           state.ui.forceStrengthDate = null;
+          state.ui.forceRestDate = targetDate;
           manualDayId = null;
           todayStep = 'mode';
           todayStepDayId = null;
@@ -2671,35 +2698,39 @@
           preselectAngles = {};
           stopRestTimer(true);
           saveState();
-          showToast('유산소 & 스트레칭(휴식일) 화면으로 돌아왔습니다. 순환 순서가 유지됩니다.');
+          showToast('유산소 & 스트레칭(근력 휴식일)으로 전환했습니다. 순환 순서가 유지됩니다.');
           render();
           window.scrollTo({ top: 0 });
         };
 
         if (state.activeSession) {
           openConfirmModal(
-            '유산소 & 스트레칭(휴식일)으로 돌아가기',
-            '진행 중인 근력 세션을 저장하지 않고 휴식일 화면으로 돌아갈까요? 근력 기록은 저장되지 않으며 대기 중이던 순환 순서가 그대로 유지됩니다.',
-            '휴식일로 돌아가기',
+            '유산소 & 스트레칭(휴식일)으로 전환',
+            '진행 중인 근력 세션을 저장하지 않고 유산소 & 스트레칭(근력 휴식일) 화면으로 전환할까요? 근력 기록은 저장되지 않으며 원래 대기 중이던 다음 순환 루틴 순서가 그대로 유지됩니다.',
+            '휴식일로 전환',
             'btn-primary',
-            doReturn
+            doSwitch
           );
         } else {
-          doReturn();
+          doSwitch();
         }
       }
 
-      function buildRestReturnBannerHtml() {
+      function buildRestReturnBannerHtml(isRestDay) {
+        const label = isRestDay ? '월·금 기본 휴식일 (근력 전환 중)' : '컨디션 조절이 필요하신가요?';
+        const btnText = isRestDay ? '유산소 &amp; 스트레칭(휴식일)으로 돌아가기' : '유산소 &amp; 스트레칭(휴식일)으로 전환';
         return [
           '<div class="rest-return-bar">',
-          '  <span class="small-muted" style="color:#A7F3D0;font-weight:700;">월·금 근력 휴식일 (임시 전환)</span>',
-          '  <button type="button" id="backToRestBtn" class="btn btn-outline btn-compact" style="border-color:rgba(16,185,129,0.55);color:#A7F3D0;">유산소 &amp; 스트레칭(휴식일)으로 돌아가기</button>',
+          '  <span class="small-muted" style="color:#A7F3D0;font-weight:700;">' + label + '</span>',
+          '  <button type="button" id="backToRestBtn" class="btn btn-outline btn-compact" style="border-color:rgba(16,185,129,0.55);color:#A7F3D0;">' + btnText + '</button>',
           '</div>'
         ].join('');
       }
 
-      function buildRoutineSwitcherHtml(activeDayId, suggestedId, todayStr) {
-        const dayInfo = DAYS[activeDayId];
+      function buildRoutineSwitcherHtml(selectedMode, suggestedId, todayStr, isRestDay) {
+        const isRestSelected = selectedMode === 'rest';
+        const dayInfo = !isRestSelected ? (DAYS[selectedMode] || DAYS.day1) : null;
+        const borderColor = isRestSelected ? 'var(--rest)' : dayInfo.color;
         const todayStrengthLogs = state.logs.filter(function (l) {
           return l && l.type === 'strength' && l.date === todayStr;
         });
@@ -2719,24 +2750,39 @@
         }
 
         const selectOptions = DAY_ORDER.map(function (dId) {
-          const label = DAYS[dId].title + (dId === suggestedId ? ' (추천)' : '');
-          return '<option value="' + dId + '"' + (dId === activeDayId ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
-        }).join('');
+          const suffix = dId === suggestedId ? (isRestDay ? ' (다음 순환)' : ' (추천)') : '';
+          const label = DAYS[dId].title + suffix;
+          return '<option value="' + dId + '"' + (!isRestSelected && dId === selectedMode ? ' selected' : '') + '>' + escapeHtml(label) + '</option>';
+        }).join('') +
+          '<option value="rest"' + (isRestSelected ? ' selected' : '') + '>' +
+          escapeHtml('유산소 & 스트레칭 (근력 휴식일)' + (isRestDay ? ' · 월·금 기본' : '')) +
+          '</option>';
 
         const dayPillsHtml = DAY_ORDER.map(function (dId) {
           const d = DAYS[dId];
-          const isAct = dId === activeDayId;
+          const isAct = !isRestSelected && dId === selectedMode;
           return '<button type="button" class="day-pill' + (isAct ? ' active' : '') + '" data-switch-day="' + dId + '" style="' + (isAct ? 'border-color:' + d.color + ';background:' + d.color + '24;' : '') + '">' +
             '<span>' + escapeHtml(d.shortTitle) + '</span>' +
             '<span style="font-size:11px;opacity:0.85;">' + escapeHtml(d.partsLabel) + '</span>' +
             '</button>';
-        }).join('');
+        }).join('') +
+          '<button type="button" class="day-pill rest-pill' + (isRestSelected ? ' active' : '') + '" data-switch-day="rest">' +
+          '<span>유산소 &amp; 스트레칭 (근력 휴식일)</span>' +
+          (isRestDay ? '<span style="font-size:11px;opacity:0.85;">· 월·금 기본</span>' : '') +
+          '</button>';
+
+        let statusHint = '';
+        if (isRestSelected) {
+          statusHint = isRestDay ? ' · 월·금 자동 선택' : ' · 수동 전환 (순환 순서 유지)';
+        } else {
+          statusHint = selectedMode === suggestedId && !isRestDay ? ' · 자동 추천' : ' · 수동 전환';
+        }
 
         return [
           completedTodayBanner,
-          '<div class="card routine-banner" style="border-left-color:' + dayInfo.color + ';">',
+          '<div class="card routine-banner" style="border-left-color:' + borderColor + ';">',
           '  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">',
-          '    <span class="small-muted">오늘의 순환 루틴 선택' + (activeDayId === suggestedId ? ' · 자동 추천' : ' · 수동 전환') + '</span>',
+          '    <span class="small-muted">오늘의 루틴 선택' + statusHint + '</span>',
           '  </div>',
           '  <select id="daySelect" class="select" aria-label="오늘의 루틴 선택">' + selectOptions + '</select>',
           '  <div class="day-pills">' + dayPillsHtml + '</div>',
@@ -2744,27 +2790,38 @@
         ].join('');
       }
 
-      function bindRoutineSwitcherEvents() {
+      function bindRoutineSwitcherEvents(todayStr, isRestDay) {
+        const applySelection = function (val) {
+          if (val === 'rest') {
+            if (!state.activeSession && isTodayRestMode(todayStr, isRestDay)) return;
+            handleSwitchToRestDay(todayStr);
+            return;
+          }
+          state.ui.forceRestDate = null;
+          state.ui.forceStrengthDate = todayStr;
+          manualDayId = val;
+          todayStepDayId = null;
+          preselectDayId = null;
+          saveState();
+          render();
+        };
+
         const daySelect = document.getElementById('daySelect');
         if (daySelect) {
           daySelect.addEventListener('change', function () {
-            manualDayId = daySelect.value;
-            todayStepDayId = null;
-            preselectDayId = null;
-            render();
+            applySelection(daySelect.value);
           });
         }
         document.querySelectorAll('[data-switch-day]').forEach(function (btn) {
           btn.addEventListener('click', function () {
-            manualDayId = btn.getAttribute('data-switch-day');
-            todayStepDayId = null;
-            preselectDayId = null;
-            render();
+            applySelection(btn.getAttribute('data-switch-day'));
           });
         });
         const backToRestBtn = document.getElementById('backToRestBtn');
         if (backToRestBtn) {
-          backToRestBtn.addEventListener('click', handleReturnToRestDay);
+          backToRestBtn.addEventListener('click', function () {
+            handleSwitchToRestDay(todayStr);
+          });
         }
       }
 
@@ -2774,12 +2831,12 @@
         const isRestDay = isRestWeekday(now);
 
         if (state.activeSession) {
-          renderActiveSessionScreen(container, isRestDay);
+          renderActiveSessionScreen(container, todayStr, isRestDay);
           return;
         }
 
-        if (isRestDay && state.ui.forceStrengthDate !== todayStr) {
-          renderRestDayScreen(container, todayStr);
+        if (isTodayRestMode(todayStr, isRestDay)) {
+          renderRestDayScreen(container, todayStr, isRestDay);
           return;
         }
 
@@ -2806,15 +2863,18 @@
         }
       }
 
-      function renderRestDayScreen(container, todayStr) {
+      function renderRestDayScreen(container, todayStr, isRestDay) {
         const restLog = getTodayRestLog(todayStr);
         const isDone = Boolean(restLog && restLog.completed);
         const memoVal = restLog ? (restLog.memo || '') : '';
-        const nextDay = DAYS[getSuggestedDayId()];
+        const suggestedId = getSuggestedDayId();
+        const nextDay = DAYS[suggestedId];
+        const restBadgeText = isRestDay ? '월 · 금 기본 휴식일' : '유산소 &amp; 스트레칭 전환 (순환 유지)';
 
         container.innerHTML = [
+          buildRoutineSwitcherHtml('rest', suggestedId, todayStr, isRestDay),
           '<div class="rest-hero">',
-          '  <span class="badge" style="background:rgba(16,185,129,0.2);color:#6EE7B7;border:1px solid rgba(16,185,129,0.45);margin-bottom:10px;">월 · 금 고정 휴식일</span>',
+          '  <span class="badge" style="background:rgba(16,185,129,0.2);color:#6EE7B7;border:1px solid rgba(16,185,129,0.45);margin-bottom:10px;">' + restBadgeText + '</span>',
           '  <h2 style="margin:0 0 6px;font-size:22px;font-weight:900;">유산소 &amp; 스트레칭 (근력 휴식일)</h2>',
           '  <p class="muted" style="margin:0;">관절 회복과 심폐 컨디셔닝을 위한 날입니다. 가벼운 유산소와 스트레칭을 기록하세요.</p>',
           '  <button type="button" id="restCompleteBtn" class="rest-check-btn' + (isDone ? ' done' : '') + '">',
@@ -2825,16 +2885,18 @@
           '    <label class="field-label" for="restMemoInput">간단한 한 줄 메모</label>',
           '    <input id="restMemoInput" class="input" type="text" maxlength="100" placeholder="예: 실내 사이클 35분 + 하체 스트레칭 15분" value="' + escapeHtml(memoVal) + '">',
           '  </div>',
-          '  <div class="small-muted">입력한 메모와 완료 여부는 자동 저장됩니다.</div>',
+          '  <div class="small-muted">입력한 메모와 완료 여부는 자동 저장되며, 다음 근력 순환 순서는 유지됩니다.</div>',
           '</div>',
           '<div class="card">',
           '  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">',
-          '    <span class="muted">다음 예정 근력 루틴</span>',
+          '    <span class="muted">대기 중인 다음 근력 루틴</span>',
           '    <span class="badge" style="background:' + nextDay.color + '22;color:' + nextDay.color + ';border:1px solid ' + nextDay.color + '55;">' + escapeHtml(nextDay.title) + '</span>',
           '  </div>',
           '  <button type="button" id="forceStrengthBtn" class="btn btn-secondary btn-block btn-lg">오늘 근력 루틴 진행하기</button>',
           '</div>'
         ].join('');
+
+        bindRoutineSwitcherEvents(todayStr, isRestDay);
 
         const restBtn = document.getElementById('restCompleteBtn');
         const memoInput = document.getElementById('restMemoInput');
@@ -2854,7 +2916,9 @@
         });
 
         forceBtn.addEventListener('click', function () {
+          state.ui.forceRestDate = null;
           state.ui.forceStrengthDate = todayStr;
+          manualDayId = null;
           todayStepDayId = null;
           saveState();
           render();
@@ -2916,8 +2980,8 @@
         const prevExNames = (prevDayLog.exercises || []).map(function (e) { return e.name; });
 
         container.innerHTML = [
-          isRestDay ? buildRestReturnBannerHtml() : '',
-          buildRoutineSwitcherHtml(activeDayId, suggestedId, todayStr),
+          isRestDay ? buildRestReturnBannerHtml(isRestDay) : '',
+          buildRoutineSwitcherHtml(activeDayId, suggestedId, todayStr, isRestDay),
           '<section class="card">',
           '  <h2 class="section-title" style="margin-bottom:4px;"><span>오늘 운동 시작 방식 선택</span></h2>',
           '  <p class="small-muted" style="margin:0 0 12px;">완료 체크박스는 어떤 옵션을 선택해도 항상 미완료 상태로 초기화됩니다.</p>',
@@ -2952,7 +3016,7 @@
           '</section>'
         ].join('');
 
-        bindRoutineSwitcherEvents();
+        bindRoutineSwitcherEvents(todayStr, isRestDay);
 
         document.getElementById('modeOption1Btn').addEventListener('click', function () {
           startSessionKeepPreviousSettings(todayStr, activeDayId, prevDayLog);
@@ -3053,8 +3117,8 @@
           : '';
 
         container.innerHTML = [
-          isRestDay ? buildRestReturnBannerHtml() : '',
-          buildRoutineSwitcherHtml(activeDayId, suggestedId, todayStr),
+          isRestDay ? buildRestReturnBannerHtml(isRestDay) : '',
+          buildRoutineSwitcherHtml(activeDayId, suggestedId, todayStr, isRestDay),
           backToModeHtml,
           selectModeHint ? '<div class="card" style="padding:10px 12px;margin-bottom:12px;"><div class="small-muted" style="color:#CBD5E1;">' + escapeHtml(selectModeHint) + '</div></div>' : '',
           checklistHtml,
@@ -3064,7 +3128,7 @@
           '</div>'
         ].join('');
 
-        bindRoutineSwitcherEvents();
+        bindRoutineSwitcherEvents(todayStr, isRestDay);
 
         const backToModeBtn = document.getElementById('backToModeBtn');
         if (backToModeBtn) {
@@ -3189,7 +3253,7 @@
         }
       }
 
-      function renderActiveSessionScreen(container, isRestDay) {
+      function renderActiveSessionScreen(container, todayStr, isRestDay) {
         const session = state.activeSession;
         if (!session) return;
 
@@ -3246,7 +3310,7 @@
         });
 
         container.innerHTML = [
-          isRestDay ? buildRestReturnBannerHtml() : '',
+          buildRestReturnBannerHtml(isRestDay),
           '<section id="volumeGaugePanel" class="gauge-sticky">' + buildVolumeGaugeInnerHtml(session) + '</section>',
           cardsHtml,
           '<div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">',
@@ -3258,7 +3322,9 @@
 
         const backToRestBtn = document.getElementById('backToRestBtn');
         if (backToRestBtn) {
-          backToRestBtn.addEventListener('click', handleReturnToRestDay);
+          backToRestBtn.addEventListener('click', function () {
+            handleSwitchToRestDay(todayStr);
+          });
         }
 
         // Angle switcher inside active session card
@@ -3845,6 +3911,7 @@
                   }
                   state.activeSession = null;
                   state.ui.forceStrengthDate = null;
+                  state.ui.forceRestDate = null;
                   manualDayId = null;
                   todayStep = 'mode';
                   todayStepDayId = null;
